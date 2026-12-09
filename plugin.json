@@ -1,7 +1,7 @@
 {
   "id": "notible.tables",
   "name": "Notible Tables",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "apiVersion": "1.24",
   "minCoreVersion": "0.95.0",
   "description": "Simple spreadsheets inside Notible: a grid you can sort, filter, format and fill quickly, kept as an ordinary item you can link from any note.",

@@ -76,7 +76,7 @@ export function parseFormattedNumber(raw, locale) {
   if (typeof raw !== "string") return NaN;
   const trimmed = raw.trim();
   if (trimmed === "") return NaN;
-  const parts = new Intl.NumberFormat(locale).formatToParts(1234.5);
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
   const group = parts.find((p) => p.type === "group")?.value ?? ",";
   const decimal = parts.find((p) => p.type === "decimal")?.value ?? ".";
   let normalized = trimmed.split(group).join("");
@@ -1421,28 +1421,39 @@ function cellInput(store, row, column, resolveTitle, rawRow) {
     }
     return wrap;
   }
-  // A number column with a display format: show the formatted value while
-  // idle, the raw number while focused, and parse the typed text back on
-  // commit (strip the symbol / grouping / percent sign). A plain number
-  // column keeps the native <input type="number">.
-  if (column.type === "number" && column.format) {
+  // Number inputs keep rejected text visible so the user can correct it.
+  if (column.type === "number") {
     const locale = store.context?.i18n?.locale;
-    const input = element("input", {
-      type: "text",
-      inputMode: "decimal",
-      className: "ntbl-cell-input",
-      value: typeof value === "number" ? formatNumber(value, column.format, locale) : "",
-    });
+    const display = typeof value !== "number" ? "" : column.format ? formatNumber(value, column.format, locale) : String(value);
+    const input = element("input", { type: "text", inputMode: "decimal", className: "ntbl-cell-input", value: display });
+    const error = element("small", { className: "ntbl-number-error", textContent: t("Enter a valid number."), hidden: true });
+    error.setAttribute("role", "alert");
+    error.id = `ntbl-error-${randomId()}`;
     input.dataset.focusKey = focusKey;
-    input.addEventListener("focus", () => { input.value = typeof value === "number" ? String(value) : ""; });
-    input.addEventListener("blur", () => { input.value = typeof value === "number" ? formatNumber(value, column.format, locale) : input.value; });
+    input.addEventListener("focus", () => {
+      if (error.hidden && column.format) input.value = typeof value === "number" ? String(value) : "";
+    });
+    input.addEventListener("blur", () => { if (error.hidden && column.format) input.value = display; });
+    input.addEventListener("input", () => {
+      error.hidden = true;
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    });
     input.addEventListener("change", () => {
-      if (input.value.trim() === "") { commit(""); return; }
-      const parsed = parseFormattedNumber(input.value, locale);
-      if (!Number.isFinite(parsed)) { input.value = typeof value === "number" ? formatNumber(value, column.format, locale) : ""; return; }
+      const raw = input.value.trim();
+      if (!raw) { commit(""); return; }
+      if (isFormula(raw)) { commit(raw); return; }
+      const parsed = column.format ? parseFormattedNumber(raw, locale) :
+        /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(raw) ? Number(raw.replace(",", ".")) : NaN;
+      if (!Number.isFinite(parsed)) {
+        error.hidden = false;
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", error.id);
+        return;
+      }
       commit(parsed);
     });
-    return input;
+    return element("div", {}, [input, error]);
   }
   // A plain <input> cannot wrap its text onto a second line — a wrapped
   // text column needs a control that can, so it swaps to a <textarea> only
@@ -1458,7 +1469,7 @@ function cellInput(store, row, column, resolveTitle, rawRow) {
     return textarea;
   }
   const input = element("input", {
-    type: column.type === "number" ? "number" : column.type === "date" ? "date" : "text",
+    type: column.type === "date" ? "date" : "text",
     value: value == null ? "" : String(value),
     className: "ntbl-cell-input",
   });
@@ -2861,7 +2872,7 @@ const styles = `
    this cell, so it does not conflict with the old position:relative. */
 .ntbl-th { position: sticky; top: 0; z-index: 2; box-sizing: border-box; vertical-align: top; padding: 6px 6px 8px; border: 1px solid var(--notible-border); width: 140px; overflow: hidden; background: var(--notible-surface); }
 /* The header rested half a pixel below the scroll box's edge, and rows showed
-   through that strip while scrolling (Asahi table, 01.10). Tuck it 1px under
+   through that strip while scrolling. Tuck it 1px under
    the edge and cover a few pixels above with its own background. */
 .ntbl-th { top: -1px; box-shadow: 0 -4px 0 var(--notible-surface); }
 /* A narrow column (a "No." / "L.p." column) keeps its name readable: the
@@ -2874,8 +2885,7 @@ const styles = `
 @container (max-width: 60px) { .ntbl-th-menu { display: none; } }
 /* No spin arrows: in a narrow number column they took half the cell, and a
    click meant for the cell stepped its value instead. */
-.ntbl-cell-input[type="number"] { appearance: textfield; }
-.ntbl-cell-input[type="number"]::-webkit-inner-spin-button, .ntbl-cell-input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.ntbl-number-error:not([hidden]) { display: block; padding: 2px 6px 5px; color: var(--notible-danger); font-size: 11px; white-space: normal; }
 .ntbl-th.is-drag-over { border-left: 2px solid var(--notible-accent); }
 .ntbl-th.is-dragging { opacity: .5; }
 .ntbl-th.is-col-selected { background: var(--notible-hover); }
@@ -3004,7 +3014,7 @@ export default {
   manifest: {
     id: "notible.tables",
     name: "Notible Tables",
-    version: "0.7.1",
+    version: "0.7.3",
     apiVersion: "1.24",
     description: "Simple spreadsheets inside Notible: a grid you can sort, filter, format and fill quickly, kept as an ordinary item you can link from any note.",
     author: "Notible",
@@ -3034,14 +3044,14 @@ export default {
     // the same command.
     this._disposables.push(context.commands.register({
       id: "new-table",
-      name: t("New data table"),
+      get name() { return t("New data table"); },
       description: t("Create a table you can fill with typed columns and link into any note. Not the same as the \"/table\" Markdown table — this is its own object."),
       // No self-navigation here, on purpose: a `creates` command's caller
       // decides what happens with the object it hands back — Core's own "+"
       // menu (`addPluginObject`) already opens it, and doing so again here
       // would double-navigate. See work-models.ts/whiteboard.ts for the same
       // convention.
-      // slashMenu: false: in a note, "/New data table" is the inline one below.
+      // slashMenu: false: in a note, "/Insert data table" is the inline one below.
       creates: { objectType: TABLE_TYPE, label: t("Data table"), icon: "table", slashMenu: false },
       execute: async () => context.data.objects.create({
         type: TABLE_TYPE,
@@ -3050,13 +3060,13 @@ export default {
       }),
     }));
 
-    // E14B-EMBED (Hive #2): "/New data table" in a note writes a
+    // E14B-EMBED (Hive #2): "/Insert data table" in a note writes a
     // ```notible-table fence; the grid below draws it and writes every edit
     // straight back into the note. Persistent, so typing in a cell does not
     // tear the grid down when the note re-renders around it.
     this._disposables.push(context.commands.register({
       id: "insert-inline",
-      name: t("New data table"),
+      get name() { return t("Insert data table"); },
       description: t("A table kept inside this note: typed columns, sorting, fill."),
       insertsBlock: { language: EMBED_LANGUAGE },
       execute: () => serializeEmbedded(blankTable(parseTable({ props: "{}" }))),

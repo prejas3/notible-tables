@@ -25,6 +25,7 @@ import plugin, {
   fillRange,
   seriesOf,
   formatNumber,
+  parseFormattedNumber,
   parseNumberFormat,
   isFormula,
   columnLetter,
@@ -320,6 +321,10 @@ assert.equal(resolveSelection(sel.rows, sel.columns, { anchorRow: "gone", anchor
 
 // --- number format: pure formatting + round trip on a number column
 assert.equal(formatNumber(1234.5, { style: "plain", decimals: 2 }), (1234.5).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+assert.equal(parseFormattedNumber("12,5", "pl-PL"), 12.5);
+assert.equal(parseFormattedNumber("1 234,5", "pl-PL"), 1234.5);
+assert.equal(parseFormattedNumber("1\u00a0234,5", "pl-PL"), 1234.5);
+assert.equal(parseFormattedNumber("1,234.5", "en-GB"), 1234.5);
 assert.equal(formatNumber(0.125, { style: "percent", decimals: 1 }), "12.5%");
 assert.equal(formatNumber(9.9, { style: "currency", decimals: 2, symbol: "zł" }), `zł ${(9.9).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 assert.equal(formatNumber("", { style: "plain", decimals: 0 }), "", "an empty cell formats to empty, never NaN");
