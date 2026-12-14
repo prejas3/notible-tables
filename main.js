@@ -1330,7 +1330,7 @@ const TYPE_LABEL = { text: tr("Text"), number: tr("Number"), date: tr("Date"), c
  * rather than on every keystroke — a table's `apply` writes the whole grid,
  * so debouncing at the character level would mean every other cell's edit
  * races the same network write. */
-function cellInput(store, row, column, resolveTitle, rawRow) {
+function cellInput(store, row, column, resolveTitle, rawRow, control) {
   const value = row.cells[column.id];
   const commit = (next) => void store.apply(setCell(store.table, row.id, column.id, next));
   // Committing a cell rebuilds the whole grid (see mountGrid's render), which
@@ -1355,18 +1355,14 @@ function cellInput(store, row, column, resolveTitle, rawRow) {
     return input;
   }
   if (column.type === "checkbox") {
-    const input = element("input", { type: "checkbox", checked: value === true, className: "ntbl-check" });
+    const input = element("input", { type: "checkbox", checked: value === true, className: "ntbl-check nb-check" });
     input.dataset.focusKey = focusKey;
     input.addEventListener("change", () => commit(input.checked));
     return input;
   }
   if (column.type === "select") {
-    const input = element("select", { className: "ntbl-cell-input" });
-    input.dataset.focusKey = focusKey;
-    input.append(element("option", { value: "", textContent: "—" }));
-    for (const option of column.options ?? []) input.append(element("option", { value: option, textContent: option, selected: option === value }));
-    input.addEventListener("change", () => commit(input.value));
-    return input;
+    return control(column.name, value ?? "", commit, ["", ...(column.options ?? [])].map(option =>
+      ({ value: option, label: option || "—" })), focusKey);
   }
   // A reference to another workspace object. The cell stores its id; the
   // input shows/edits its title. Type or paste `[[Title]]` (or a bare
@@ -1468,8 +1464,9 @@ function cellInput(store, row, column, resolveTitle, rawRow) {
     textarea.addEventListener("change", () => commit(textarea.value));
     return textarea;
   }
+  if (column.type === "date") return control(column.name, value ?? "", commit, null, focusKey);
   const input = element("input", {
-    type: column.type === "date" ? "date" : "text",
+    type: "text",
     value: value == null ? "" : String(value),
     className: "ntbl-cell-input",
   });
@@ -1481,12 +1478,10 @@ function cellInput(store, row, column, resolveTitle, rawRow) {
 /** The filter control for one column: a tri-state select for checkbox
  * columns, a free-text substring box for everything else. Lives in the
  * right-click menu now, not the header itself — see columnMenu. */
-function filterControl(column, filters, setFilter) {
+function filterControl(column, filters, setFilter, control) {
   if (column.type === "checkbox") {
-    const select = element("select", { className: "ntbl-th-filter" });
-    for (const [value, label] of [["", t("Any")], ["checked", t("Checked")], ["unchecked", t("Unchecked")]]) select.append(element("option", { value, textContent: label, selected: (filters[column.id] ?? "") === value }));
-    select.addEventListener("change", () => setFilter(column.id, select.value));
-    return select;
+    return control(column.name, filters[column.id] ?? "", value => setFilter(column.id, value),
+      [["", t("Any")], ["checked", t("Checked")], ["unchecked", t("Unchecked")]].map(([value, label]) => ({ value, label })));
   }
   const input = element("input", { className: "ntbl-th-filter", placeholder: t("Filter…"), value: filters[column.id] ?? "" });
   // A live filter's own render() rebuilds the whole grid on every keystroke
@@ -1503,7 +1498,7 @@ function filterControl(column, filters, setFilter) {
  * options) and filter — everything that used to sit permanently under the
  * column name, now opened on demand so a table with several columns does not
  * read as a wall of controls before anyone has touched one. */
-function columnMenu(store, column, sort, setSort, filters, setFilter) {
+function columnMenu(store, column, sort, setSort, filters, setFilter, control) {
   const menu = element("div", { className: "ntbl-colmenu" });
 
   const sortRow = element("div", { className: "ntbl-colmenu-row" });
@@ -1525,16 +1520,15 @@ function columnMenu(store, column, sort, setSort, filters, setFilter) {
 
   const formatRow = element("div", { className: "ntbl-colmenu-row" });
   formatRow.append(text("span", t("Format"), "ntbl-colmenu-label"));
-  const typeSelect = element("select", { className: "ntbl-th-type" });
-  for (const type of COLUMN_TYPES) typeSelect.append(element("option", { value: type, textContent: t(TYPE_LABEL[type]), selected: type === column.type }));
-  typeSelect.addEventListener("change", () => void store.apply(updateColumn(store.table, column.id, { type: typeSelect.value })));
-  formatRow.append(typeSelect);
+  formatRow.append(control(t("Format"), column.type,
+    type => void store.apply(updateColumn(store.table, column.id, { type })),
+    COLUMN_TYPES.map(value => ({ value, label: t(TYPE_LABEL[value]) }))));
   menu.append(formatRow);
 
   if (column.type === "text") {
     const wrapRow = element("div", { className: "ntbl-colmenu-row ntbl-colmenu-row--inline" });
     const wrapLabel = element("label", { className: "ntbl-colmenu-checkbox" });
-    const wrapCheckbox = element("input", { type: "checkbox", checked: column.wrap === true });
+    const wrapCheckbox = element("input", { type: "checkbox", className: "nb-check", checked: column.wrap === true });
     wrapCheckbox.addEventListener("change", () => void store.apply(updateColumn(store.table, column.id, { wrap: wrapCheckbox.checked })));
     wrapLabel.append(wrapCheckbox, text("span", t("Wrap text")));
     wrapRow.append(wrapLabel);
@@ -1565,12 +1559,8 @@ function columnMenu(store, column, sort, setSort, filters, setFilter) {
     };
     const numRow = element("div", { className: "ntbl-colmenu-row" });
     numRow.append(text("span", t("Number"), "ntbl-colmenu-label"));
-    const styleSelect = element("select", { className: "ntbl-th-type" });
-    for (const [value, label] of [["plain", t("Plain")], ["currency", t("Currency")], ["percent", t("Percent")]]) {
-      styleSelect.append(element("option", { value, textContent: label, selected: value === fmt.style }));
-    }
-    styleSelect.addEventListener("change", () => applyFormat({ style: styleSelect.value }));
-    numRow.append(styleSelect);
+    numRow.append(control(t("Format"), fmt.style ?? "plain", style => applyFormat({ style }),
+      [["plain", t("Plain")], ["currency", t("Currency")], ["percent", t("Percent")]].map(([value, label]) => ({ value, label }))));
     const decimals = element("input", { type: "number", className: "ntbl-th-decimals", min: 0, max: 4, value: String(fmt.decimals ?? 0), title: t("Decimal places") });
     decimals.addEventListener("change", () => applyFormat({ decimals: Math.min(4, Math.max(0, Math.round(Number(decimals.value) || 0))) }));
     numRow.append(decimals);
@@ -1584,7 +1574,7 @@ function columnMenu(store, column, sort, setSort, filters, setFilter) {
 
   const filterRow = element("div", { className: "ntbl-colmenu-row" });
   filterRow.append(text("span", t("Filter"), "ntbl-colmenu-label"));
-  filterRow.append(filterControl(column, filters, setFilter));
+  filterRow.append(filterControl(column, filters, setFilter, control));
   menu.append(filterRow);
 
   const insertRow_ = element("div", { className: "ntbl-colmenu-row" });
@@ -1881,6 +1871,8 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
   const isTextCell = (el) => (el instanceof HTMLInputElement && ["text", "number"].includes(el.type)) || el instanceof HTMLTextAreaElement;
   /** Empty a cell and save it, as Excel's Delete does. */
   function clearCell(control) {
+    const mounted = control.closest("[data-focus-key]");
+    if (mounted?.clearValue) return mounted.clearValue();
     if (control instanceof HTMLInputElement && control.type === "checkbox") control.checked = false;
     else control.value = "";
     control.dispatchEvent(new Event("change", { bubbles: true }));
@@ -2245,6 +2237,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
   // or Escape. Both listen on the document because the panel is positioned
   // fixed, outside the scroll container it was opened from.
   function onDocumentPointerDown(event) {
+    if (event.target instanceof Element && event.target.closest(".nb-popover")) return;
     const target = event.target;
     // E14B-LISTENERS (Hive #2): an embedded grid shares the document with the
     // note. A press anywhere else drops the cell selection, so a multi-cell
@@ -2268,6 +2261,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
   // pasting a whole column from Excel), which this multi-cell-only guard
   // would otherwise block.
   function onDocumentKeyDown(event) {
+    if (event.defaultPrevented || event.target instanceof Element && event.target.closest(".nb-popover")) return;
     // E14B-LISTENERS (Hive #2): keys typed in the note are not ours.
     if (embedded && !(event.target instanceof Node && root.contains(event.target))) return;
     if (event.key === "Escape") {
@@ -2300,7 +2294,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
     }
 
     const focused = document.activeElement;
-    const isGridControl = focused instanceof Element && shell.contains(focused) && ["INPUT", "TEXTAREA", "SELECT"].includes(focused.tagName);
+    const isGridControl = focused instanceof Element && shell.contains(focused) && focused.matches("input, textarea, .nb-select > button");
 
     // F2: start editing the cell in place, caret at the end — Excel's key.
     if (isGridControl && event.key === "F2") {
@@ -2315,7 +2309,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
     // into yet — see `editing`), and while editing only when the caret
     // cannot travel further inside the input in that direction.
     function caretAtEdge(dir) {
-      if (focused instanceof HTMLSelectElement) return false; // arrows change the option
+      if (focused.closest(".nb-select")) return false; // arrows change the option
       if (!editing && focused.closest("td[data-row-id]")) return true;
       if (focused instanceof HTMLInputElement && focused.type === "checkbox") return true;
       if (!(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) return true;
@@ -2382,7 +2376,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
       focused.blur();
       startSelection(nextRowId, nextColId, false);
       const nextTd = shell.querySelector(`td[data-row-id="${CSS.escape(nextRowId)}"][data-col-id="${CSS.escape(nextColId)}"]`);
-      const control = nextTd?.querySelector("input, textarea, select");
+      const control = nextTd?.querySelector("input, textarea, .nb-select > button");
       if (control instanceof HTMLElement) {
         control.focus();
         // Arriving by keyboard selects the whole value, so typing replaces it.
@@ -2534,13 +2528,28 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
   }
   shell.addEventListener("paste", onGridPaste);
 
+  const mounts = [];
+  function control(ariaLabel, value, onChange, options, focusKey) {
+    const host = element("div");
+    if (focusKey) {
+      host.dataset.focusKey = focusKey;
+      host.clearValue = () => onChange("");
+    }
+    const props = { ariaLabel, value, onChange };
+    mounts.push(options ? context.ui.mountSelect(host, { ...props, options }) : context.ui.mountDatePicker(host, props));
+    return host;
+  }
+  function disposeControls() {
+    for (const mount of mounts.splice(0)) mount.dispose();
+  }
+
   function render() {
     // Filtering as you type calls this on every keystroke — see the
     // `dataset.focusKey` comment on the filter input above. Save which
     // control had focus (and where its caret was) before the rebuild
     // destroys it, then hand both back once the new one exists.
     const focused = document.activeElement;
-    const focusKey = focused instanceof HTMLElement && shell.contains(focused) ? focused.dataset.focusKey : pressedFocusKey;
+    const focusKey = focused instanceof HTMLElement && shell.contains(focused) ? focused.closest("[data-focus-key]")?.dataset.focusKey : pressedFocusKey;
     const caretRange = focusKey && "selectionStart" in focused ? [focused.selectionStart, focused.selectionEnd] : null;
     // A table rewritten by sync while a cell is being typed into: keep what
     // was typed on screen (it is committed on blur, as always) instead of
@@ -2549,6 +2558,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
     // normalisation).
     const typed = focusKey && store.remoteReload && editing && focused.type !== "checkbox" && "value" in focused ? focused.value : null;
 
+    disposeControls();
     shell.replaceChildren();
     if (store.loading) { shell.append(text("p", t("Loading…"), "ntbl-empty")); return; }
     if (store.error) { shell.append(text("p", embedded ? `This table could not be read (${store.error}). Edit its source above to fix it.` : store.error, "ntbl-empty")); return; }
@@ -2629,7 +2639,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
           if (style?.color) td.dataset.color = style.color;
           const covering = merges.find((m) => m.startRowIndex === rowIndex && m.startColIndex === colIndex);
           if (covering) { td.rowSpan = covering.rowSpan; td.colSpan = covering.colSpan; }
-          td.append(cellInput(store, row, column, resolveTitle, rawById.get(row.id)));
+          td.append(cellInput(store, row, column, resolveTitle, rawById.get(row.id), control));
           tr.append(td);
         }
         const removeCell = element("td", { className: "ntbl-td ntbl-td-remove" });
@@ -2740,7 +2750,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
     if (openMenu && !menuColumn) openMenu = null;
     if (menuColumn) {
       const overlay = element("div", { className: "ntbl-colmenu-overlay" });
-      const panel = columnMenu(store, menuColumn, sort, setSort, filters, setFilter);
+      const panel = columnMenu(store, menuColumn, sort, setSort, filters, setFilter, control);
       // Clamped so a column near the right or bottom edge does not open a
       // panel partly off-screen.
       const left = Math.min(openMenu.x, window.innerWidth - 240);
@@ -2803,6 +2813,7 @@ function mountGrid(context, container, store, { embedded = false } = {}) {
   return {
     dispose: () => {
       stop();
+      disposeControls();
       workspaceWatch?.dispose();
       document.removeEventListener("mousedown", onDocumentPointerDown);
       document.removeEventListener("keydown", onDocumentKeyDown);
@@ -3014,7 +3025,7 @@ export default {
   manifest: {
     id: "notible.tables",
     name: "Notible Tables",
-    version: "0.7.3",
+    version: "0.7.4",
     apiVersion: "1.24",
     description: "Simple spreadsheets inside Notible: a grid you can sort, filter, format and fill quickly, kept as an ordinary item you can link from any note.",
     author: "Notible",
